@@ -31,7 +31,8 @@ What the web app does (seen in its network traffic, October 2026):
   5 is "Not Working"; 0 is computer time, 3 edited (manual) time. The worker
   opens the page, takes the request it makes on load (for the user ids),
   and sends it again per day with its own date and zone.
-* Without a session the site answers with a redirect to /login.
+* Without a session the site answers with a redirect to /login. With a
+  stale one the report pages may redirect to the dashboard instead.
 
 So the browser is only needed to sign in. The requests go through the
 browser context (page.request), which carries its cookies. The cookies are
@@ -269,7 +270,10 @@ async def _timeline_form(page) -> list[tuple[str, str]]:
         async with page.expect_request(lambda r: _TIMELINE_DATA in r.url, timeout=45_000) as req:
             await page.goto(s.td_base_url + _TIMELINE_PAGE, wait_until="domcontentloaded")
     except Exception:
-        if _on_login_page(page.url):
+        # A dead session goes to /login; a half-dead one (seen October 2026:
+        # the dashboard still opens, the v2 reports don't) to the dashboard.
+        # Either way the page isn't the timeline, and a fresh login fixes it.
+        if _on_login_page(page.url) or "timeline_report" not in page.url:
             raise _NotSignedIn()
         raise
     form = parse_qsl((await req.value).post_data or "", keep_blank_values=True)
@@ -346,7 +350,9 @@ async def fetch_days(
             try:
                 form = await _timeline_form(page)
             except _NotSignedIn:
-                # The saved cookies have run out (or there were none).
+                # The saved cookies have run out (or there were none). Drop
+                # them, or a half-dead session skips /login's form.
+                await context.clear_cookies()
                 await _login(page, email, password)
                 try:
                     form = await _timeline_form(page)
