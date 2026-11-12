@@ -92,7 +92,40 @@ def run_nudges(user: str, now: datetime) -> list[int]:
         if nid is not None:
             log.info("%s: nudge %s: %s", user, n.key, n.title)
             made.append(nid)
+            tell_friday(user, n.title, n.body)
     return made
+
+
+def tell_friday(user: str, title: str, body: str) -> None:
+    """The nudge as a notice in Friday (NATS notify.<user>; Friday pushes it to the phone).
+    Optional (PACE_NATS_URL); a failure is logged, never raised: the app's own list has it."""
+    s = settings()
+    if not s.nats_url:
+        return
+    import json
+    import socket
+    payload = json.dumps({"section": "pace", "title": title[:200], "body": body[:1000]}, ensure_ascii=False).encode()
+    connect = {"verbose": False, "pedantic": False, "name": "pace", "lang": "python", "version": "1"}
+    try:
+        if s.nats_password_file:
+            with open(s.nats_password_file) as f:
+                connect.update(user=s.nats_user, **{"pass": f.read().strip()})
+        host, port = s.nats_url.split("://", 1)[-1].rsplit(":", 1)
+        with socket.create_connection((host, int(port)), timeout=5) as sock:
+            f = sock.makefile("rwb")
+            if not f.readline().startswith(b"INFO "):
+                raise ConnectionError("not a NATS server")
+            f.write(b"CONNECT " + json.dumps(connect).encode() + b"\r\n")
+            f.write(f"PUB notify.{user} {len(payload)}\r\n".encode() + payload + b"\r\nPING\r\n")
+            f.flush()
+            while True:
+                line = f.readline()
+                if not line or line.startswith(b"-ERR"):
+                    raise ConnectionError((line or b"closed").decode().strip())
+                if line.startswith(b"PONG"):
+                    break
+    except OSError as e:
+        log.warning("couldn't tell Friday about a nudge: %s", e)
 
 
 def td_login(user: str) -> tuple[str, str] | None:

@@ -51,6 +51,14 @@ class Settings:
     # Public demo (pace-demo): no login, a made-up freelancer's hours, and
     # nothing a visitor sends is stored. See demo.py.
     demo: bool
+    # Friday's one sign-in (friday_sso.py): Kanidm's issuer for the `friday` client and
+    # its id. An ID token with "pace" in its friday_access claim gets a session here.
+    friday_issuer: str = ""
+    friday_client_id: str = ""
+    # Nudges also go to Friday (NATS notify.<user>, pushed to the phone). Off when unset.
+    nats_url: str = ""
+    nats_user: str = ""
+    nats_password_file: str = ""
 
     @property
     def secure_cookies(self) -> bool:
@@ -76,6 +84,11 @@ def settings() -> Settings:
         fetch_every_min=int(os.environ.get("PACE_FETCH_EVERY_MIN", "20")),
         fetch_idle_every_min=int(os.environ.get("PACE_FETCH_IDLE_EVERY_MIN", "120")),
         demo=os.environ.get("PACE_DEMO", "") == "1",
+        friday_issuer=os.environ.get("PACE_FRIDAY_ISSUER", "").rstrip("/"),
+        friday_client_id=os.environ.get("PACE_FRIDAY_CLIENT_ID", ""),
+        nats_url=os.environ.get("PACE_NATS_URL", ""),
+        nats_user=os.environ.get("PACE_NATS_USER", ""),
+        nats_password_file=os.environ.get("PACE_NATS_PASSWORD_FILE", ""),
     )
     if s.dev_user and s.secure_cookies:
         raise RuntimeError("PACE_DEV_USER skips login; it cannot be used with an https public URL.")
