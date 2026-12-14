@@ -58,7 +58,7 @@ export interface FetchState {
   last_ok: boolean | null;
   last_error: string | null;
   last_good_at: string | null;
-  last_good_source: "browser" | "upload" | null;
+  last_good_source: "api" | "browser" | "upload" | null;
   failures: number;
   requested: boolean;
 }

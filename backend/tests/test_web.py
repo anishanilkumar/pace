@@ -85,19 +85,26 @@ def test_task_time_is_replaced_per_range():
 
 
 def test_reads_history_once_then_the_month_daily_then_two_days():
-    today = date(2026, 10, 27)
+    today = date(2027, 1, 27)
     z = "Europe/Berlin"
+    # Six months back would be July, but Time Doctor 2 starts on 2026-12-01:
+    # the Classic days before it are never read, so never zeroed.
     first = worker.days_to_read(today, None, None, z)
-    assert first[0] == date(2026, 4, 1) and first[-1] == today
-    month = worker.days_to_read(today, f"{z}:2026-04-01", None, z)
-    assert month[0] == date(2026, 10, 1)
-    assert worker.days_to_read(today, f"{z}:2026-04-01", "2026-10-27", z) == [date(2026, 10, 26), today]
+    assert first[0] == date(2026, 12, 1) and first[-1] == today
+    month = worker.days_to_read(today, f"{z}:2026-12-01", None, z)
+    assert month[0] == date(2027, 1, 1)
+    assert worker.days_to_read(today, f"{z}:2026-12-01", "2027-01-27", z) == [date(2027, 1, 26), today]
     # A new month doesn't send the whole history round again...
-    assert worker.days_to_read(date(2026, 11, 20), f"{z}:2026-04-01", "2026-11-20", z)[0] == date(2026, 11, 19)
+    assert worker.days_to_read(date(2027, 2, 20), f"{z}:2026-12-01", "2027-02-20", z)[0] == date(2027, 2, 19)
+    # ...nor does the six-month window moving past Time Doctor 2's start...
+    assert worker.days_to_read(date(2027, 8, 20), f"{z}:2026-12-01", "2027-08-20", z)[0] == date(2027, 8, 19)
     # ...but a new time zone does: the days split differently.
-    assert worker.days_to_read(today, "Asia/Kolkata:2026-04-01", "2026-10-27", z)[0] == date(2026, 4, 1)
-    # Early in a month, the daily re-read covers last month too.
-    assert worker.days_to_read(date(2026, 11, 2), f"{z}:2026-04-01", None, z)[0] == date(2026, 10, 1)
+    assert worker.days_to_read(today, "Asia/Kolkata:2026-12-01", "2027-01-27", z)[0] == date(2026, 12, 1)
+    # Early in a month, the daily re-read covers last month too...
+    assert worker.days_to_read(date(2027, 2, 2), f"{z}:2026-12-01", None, z)[0] == date(2027, 1, 1)
+    # ...but not back past Time Doctor 2's start.
+    assert worker.days_to_read(date(2026, 12, 2), f"{z}:2026-12-01", None, z)[0] == date(2026, 12, 1)
+    assert worker.days_to_read(date(2026, 12, 1), f"{z}:2026-12-01", "2026-12-01", z) == [date(2026, 12, 1)]
 
 
 def test_summary_has_history():

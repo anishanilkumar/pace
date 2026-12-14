@@ -1,9 +1,9 @@
-"""python -m pace web [--port 8778]  |  worker  |  fetch [--user NAME] [--headed]
+"""python -m pace web [--port 8778]  |  worker  |  fetch [--user NAME]
 
 web     the API for the web and Android apps
 worker  reads Time Doctor on a schedule and makes nudges (long-running)
 fetch   one read now for one person (default: the owner), then the nudge
-        rules; for checking the setup (--headed shows the browser)
+        rules; for checking the setup
 """
 
 from __future__ import annotations
@@ -43,12 +43,11 @@ def main() -> None:
 
     p = argparse.ArgumentParser(prog="pace fetch")
     p.add_argument("--user", default="")
-    p.add_argument("--headed", action="store_true")
     a = p.parse_args(rest)
     user = a.user or db.owner()
     if not user:
         sys.exit("Whose? Pass --user, or set PACE_OWNER.")
-    asyncio.run(worker.fetch_once(user, headed=a.headed))
+    asyncio.run(worker.fetch_once(user))
     last = db.last_fetch(user)
     if last and not last["ok"]:
         sys.exit(f"Fetch failed: {last['error']}")

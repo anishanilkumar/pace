@@ -1,34 +1,40 @@
 """The worker: reads Time Doctor on a schedule, then decides on nudges.
 
 One long-running process (systemd unit `pace-worker`), separate from the web
-app so a headless Chromium never shares memory or a crash with the API. The
-web app asks for an early fetch through the database (db.request_fetch); the
-worker looks for that every 30 seconds.
+app. The web app asks for an early fetch through the database
+(db.request_fetch); the worker looks for that every 30 seconds.
 
 Cadence: hours are flexible, so the same every day: every
 PACE_FETCH_EVERY_MIN (20) from an hour before the nudge window to an hour
 after it, PACE_FETCH_IDLE_EVERY_MIN (120) through the night, so late work
-still shows up without the browser running every 20 minutes till morning.
+still shows up.
 
 Several people: the worker reads for everyone who has given a Time Doctor
 login (and the owner, with the env login from the single-user days), one
 after another, each on their own cadence and in their own time zone.
 
-What a read covers (timedoctor.py reads one day per request, so this is
-kept small): yesterday and today, which is where new time lands; the whole
-month once a day, for time edited after the fact; and, once, the last six
-months, in the person's own days.
+What a read covers: yesterday and today, which is where new time lands; the
+whole month once a day, for time edited after the fact; and, once, the last
+six months, in the person's own days, but never before Time Doctor 2's first
+day (timedoctor.SINCE): the Classic days before it stay as they were.
+
+Each person's API session (token, company, user id) is kept encrypted in
+their kv between reads, so a read every 20 minutes isn't a login every 20
+minutes.
 """
 
 from __future__ import annotations
 
 import asyncio
+import glob
+import json
 import logging
+import os
 from datetime import date, datetime, timedelta, timezone
 
 from . import db, nudges, secrets
 from .config import settings
-from .timedoctor import FetchError, fetch_days, state_path
+from .timedoctor import SINCE, FetchError, fetch_days
 
 log = logging.getLogger(__name__)
 TICK = 30
@@ -41,6 +47,7 @@ HISTORY_MONTHS = 6
 # time zone in settings re-splits the days, so the history is read again.
 HISTORY_KEY = "history_read"
 MONTH_KEY = "month_reread_on"
+SESSION_KEY = "td_session"
 
 
 def month_start(d: date, back: int) -> date:
@@ -62,16 +69,21 @@ def fetch_span(today: date) -> tuple[date, date]:
     return first, today
 
 
+def history_start(today: date) -> date:
+    """The oldest day ever read: six months back, but not before Time Doctor 2 began."""
+    return max(month_start(today, HISTORY_MONTHS), SINCE)
+
+
 def days_to_read(today: date, history_read: str | None, month_reread_on: str | None, zone: str) -> list[date]:
     """The days the next read covers, oldest first, always ending today."""
-    oldest = month_start(today, HISTORY_MONTHS)
+    oldest = history_start(today)
     read_zone, _, read_from = (history_read or "").partition(":")
     if read_zone != zone or not read_from or date.fromisoformat(read_from) > oldest:
         start = oldest
     elif month_reread_on != today.isoformat():
-        start = fetch_span(today)[0]
+        start = max(fetch_span(today)[0], oldest)
     else:
-        start = today - timedelta(days=1)
+        start = max(today - timedelta(days=1), oldest)
     return [start + timedelta(days=n) for n in range((today - start).days + 1)]
 
 
@@ -152,16 +164,30 @@ def readers() -> list[str]:
     return sorted(people)
 
 
-async def fetch_once(user: str, headed: bool = False) -> None:
+def get_session(user: str) -> dict | None:
+    """The API session kept from this person's last read, if any."""
+    stored = db.get_kv(user, SESSION_KEY)
+    try:
+        return json.loads(secrets.decrypt(stored)) if stored else None
+    except (secrets.SecretError, ValueError):
+        return None  # a new key, or junk: sign in again
+
+
+def forget_session(user: str) -> None:
+    db.set_kv(user, SESSION_KEY, "")
+
+
+async def fetch_once(user: str) -> None:
     prefs = db.get_prefs(user)
     today = datetime.now(timezone.utc).astimezone(prefs.zone).date()
     days = days_to_read(today, db.get_kv(user, HISTORY_KEY), db.get_kv(user, MONTH_KEY), prefs.tz)
-    fid = db.fetch_started(user, "browser")
+    fid = db.fetch_started(user, "api")
     try:
         login = td_login(user)
         if login is None:
             raise FetchError("No Time Doctor login is set. Add it in settings.")
-        seconds, tasks = await fetch_days(days, prefs.tz, *login, state=state_path(user), headed=headed)
+        seconds, tasks, session = await fetch_days(days, prefs.tz, *login, session=get_session(user))
+        db.set_kv(user, SESSION_KEY, secrets.encrypt(json.dumps(session)))
     except (FetchError, secrets.SecretError) as e:
         log.warning("%s: fetch failed: %s", user, e)
         db.fetch_finished(fid, str(e))
@@ -171,7 +197,7 @@ async def fetch_once(user: str, headed: bool = False) -> None:
     else:
         ingest(user, seconds)
         db.put_tasks(user, days[0], days[-1], tasks)
-        if days[0] <= month_start(today, HISTORY_MONTHS):
+        if days[0] <= history_start(today):
             db.set_kv(user, HISTORY_KEY, f"{prefs.tz}:{days[0]}")
             log.info("%s: history read from %s, in %s", user, days[0], prefs.tz)
         if days[0] <= today.replace(day=1):
@@ -193,11 +219,15 @@ def due_every(user: str, now: datetime) -> timedelta:
 async def run() -> None:
     """Read Time Doctor for each person in turn, each on their own schedule.
 
-    One browser at a time: a read is a few seconds, and a few colleagues
+    One read at a time: a read is a second or two, and a few colleagues
     every 20 minutes is far from needing more. Someone who adds a login in
     settings is picked up on the next tick, as their Sync request.
     """
     db.init()
+    # Classic's browser cookies, from before Time Doctor 2: no use now.
+    for old in glob.glob(os.path.join(os.path.dirname(os.path.abspath(settings().db_path)), "timedoctor-state*.json")):
+        os.remove(old)
+        log.info("removed %s", old)
     log.info("worker started")
     last: dict[str, datetime] = {}
     while True:

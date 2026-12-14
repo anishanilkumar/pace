@@ -8,7 +8,6 @@ anyone else's hours, settings, Time Doctor login or nudges.
 from __future__ import annotations
 
 import logging
-import os
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
@@ -17,7 +16,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import auth_web, db, demo, secrets, worker
 from .config import settings
 from .plan import Prefs, history, month_plan, work_split
-from .timedoctor import FetchError, cover, parse_worklog, state_path
+from .timedoctor import FetchError, cover, parse_worklog
 from .worker import HISTORY_KEY, HISTORY_MONTHS, MONTH_KEY, month_start
 
 log = logging.getLogger(__name__)
@@ -145,10 +144,10 @@ def create_app() -> FastAPI:
         _no_demo("has no Time Doctor login")
         db.put_td_login(user, body.email.strip(), secrets.encrypt(body.password))
         # A different account's days are different: read the history again,
-        # and start its browser session afresh.
+        # and sign in afresh.
         db.set_kv(user, HISTORY_KEY, "")
         db.set_kv(user, MONTH_KEY, "")
-        _forget_session(user)
+        worker.forget_session(user)
         db.request_fetch(user)
         return {"timedoctor": _timedoctor(user)}
 
@@ -157,7 +156,7 @@ def create_app() -> FastAPI:
         """Remove this person's Time Doctor login and its saved session. Their hours stay."""
         _no_demo("has no Time Doctor login")
         db.drop_td_login(user)
-        _forget_session(user)
+        worker.forget_session(user)
         return {"timedoctor": _timedoctor(user)}
 
     @app.post("/api/fetch", status_code=202)
@@ -173,7 +172,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/upload")
     async def upload(file: UploadFile, user: str = Depends(require_user)):
-        """The manual way in, for when the browser can't get through: the worklog CSV."""
+        """The manual way in, for when the API can't be read: an hours CSV."""
         _no_demo("doesn't take uploads")
         raw = await file.read(MAX_CSV_BYTES + 1)
         if len(raw) > MAX_CSV_BYTES:
@@ -200,9 +199,3 @@ def create_app() -> FastAPI:
 
     return app
 
-
-def _forget_session(user: str) -> None:
-    try:
-        os.remove(state_path(user))
-    except FileNotFoundError:
-        pass

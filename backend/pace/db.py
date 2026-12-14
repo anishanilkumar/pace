@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS task_time (
 CREATE TABLE IF NOT EXISTS fetches (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     user        TEXT NOT NULL,
-    source      TEXT NOT NULL,            -- 'browser' or 'upload'
+    source      TEXT NOT NULL,            -- 'api', 'upload', or 'browser' (Classic, before Dec 2026)
     started_at  TEXT NOT NULL,
     finished_at TEXT,
     ok          INTEGER,

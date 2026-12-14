@@ -88,7 +88,7 @@ function ConnectNote({ onOpenSettings }: { onOpenSettings: () => void }) {
       <div className="verdict-detail">
         Pace reads your tracked hours from Time Doctor. Add your Time Doctor email and password in{" "}
         <a href="#settings" onClick={(e) => { e.preventDefault(); onOpenSettings(); }}>settings</a>, and set
-        your rate and target there too. The first read takes in six months of history.
+        your rate and target there too. The first read takes in everything since December 2026, when Time Doctor 2 began.
       </div>
     </section>
   );

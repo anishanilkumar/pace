@@ -122,7 +122,7 @@ def refresh(now: datetime | None = None, force: bool = False) -> None:
     db.clear_fetches(USER)
     # Yesterday's nudges are yesterday's: keep the list to today's.
     db.drop_old_nudges(USER, now - timedelta(days=1))
-    db.fetch_finished(db.fetch_started(USER, "browser"))
+    db.fetch_finished(db.fetch_started(USER, "api"))
     db.set_kv(USER, "demo_refreshed", now.isoformat())
     run_nudges(USER, now)
     log.info("demo: refreshed to %s, %.2f h today", now.isoformat(timespec="minutes"), days[today] / 3600)

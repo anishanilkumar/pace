@@ -106,7 +106,7 @@ export function Settings({ prefs, demo, user, timedoctor, onSaved, onBack }: {
         </div>
         <div className="field-note">
           Where you are, not Time Doctor's company zone (e.g. Europe/Berlin). Days run from your
-          midnight, and nudge hours are in it. Changing it re-reads six months of history.
+          midnight, and nudge hours are in it. Changing it re-reads your history.
         </div>
       </section>
 
@@ -175,7 +175,7 @@ export function Settings({ prefs, demo, user, timedoctor, onSaved, onBack }: {
       <section className="instrument form">
         <div className="label">Upload a worklog</div>
         <div className="field-note">
-          For when the server can't sign in to Time Doctor: Reports, Worklog, export as CSV, and upload it here.
+          For when the server can't read Time Doctor: in Time Doctor, Reports, Hours Tracked, export the totals as CSV, and upload it here.
           Days in the file replace what's stored.
         </div>
         <label className="btn btn-add">
@@ -210,7 +210,7 @@ function TimeDoctorSection({ user, login, onChanged }: { user: string; login: Ti
     try {
       await api.setTimeDoctor(email.trim(), password);
       setPassword("");
-      setMessage("Saved. Reading Time Doctor now; the first read takes in six months.");
+      setMessage("Saved. Reading Time Doctor now.");
       onChanged();
     } catch (e) {
       setMessage(e instanceof ApiError ? e.message : "Couldn't reach the server.");

@@ -29,8 +29,7 @@ class Settings:
     # Refused when the public URL is https.
     dev_user: str
     session_days: int
-    # Time Doctor Classic, signed in to by the worker's headless browser.
-    # Each person gives their own login in settings (stored encrypted, see
+    # Time Doctor 2, read through its API (timedoctor.py). Each person gives their own login in settings (stored encrypted, see
     # secrets.py). TD_EMAIL/TD_PASSWORD are the owner's, from before Pace
     # had several users; they are used for the owner until the owner sets a
     # login in settings.
@@ -39,12 +38,9 @@ class Settings:
     # The Kanidm username that the env login above, and any data from the
     # single-user days, belong to.
     owner: str
-    # https://<company>.timedoctor.com: where the login form and the
-    # reports live.
-    td_base_url: str
-    # Screenshots and page HTML of a failed fetch go here, so a change on
-    # Time Doctor's side can be seen rather than guessed at. Empty: off.
-    debug_dir: str
+    # Which Time Doctor company to read (its id or name), for a login that
+    # belongs to more than one. Empty: the login's only company.
+    td_company: str
     # Minutes between fetches through the day (around the nudge hours), and overnight.
     fetch_every_min: int
     fetch_idle_every_min: int
@@ -79,8 +75,7 @@ def settings() -> Settings:
         td_email=os.environ.get("TD_EMAIL", ""),
         td_password=os.environ.get("TD_PASSWORD", ""),
         owner=os.environ.get("PACE_OWNER", ""),
-        td_base_url=os.environ.get("TD_BASE_URL", "").rstrip("/"),
-        debug_dir=os.environ.get("PACE_DEBUG_DIR", ""),
+        td_company=os.environ.get("TD_COMPANY", ""),
         fetch_every_min=int(os.environ.get("PACE_FETCH_EVERY_MIN", "20")),
         fetch_idle_every_min=int(os.environ.get("PACE_FETCH_IDLE_EVERY_MIN", "120")),
         demo=os.environ.get("PACE_DEMO", "") == "1",

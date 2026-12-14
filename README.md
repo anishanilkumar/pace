@@ -4,15 +4,14 @@ Freelance hours against a monthly target, with a nudge when they slip.
 
 Set a target in rupees after TDS. Pace turns it into hours from your rate,
 the exchange rate and the TDS rate. It reads what you've tracked in Time
-Doctor Classic every 20 minutes through the day, and tells you where you
+Doctor 2 every 20 minutes through the day, and tells you where you
 stand: today's quota, how far ahead of or behind the month's plan you are,
 what's left, and how much of the time went to meetings rather than
 productive work. Hours are flexible: there are working days, but no working
 hours. When you're working less than the target needs, Friday (the household
 Android app, `anishanilkumar/friday`) gets a notification.
 
-It replaces an older dashboard that needed a CSV export by hand; the Time
-Doctor API it was meant to use no longer answers.
+It replaces an older dashboard that needed a CSV export by hand.
 
 ```
 backend/    FastAPI + SQLite: the API, Time Doctor reader, pace maths, nudge rules
@@ -24,34 +23,39 @@ Foodlog): see the header of `frontend/src/styles.css`.
 
 ## How the hours get in
 
-Time Doctor Classic's API stopped working, so `pace-worker` signs in to
-your company's Time Doctor site (`https://<company>.timedoctor.com`) with a
-headless Chromium (Playwright), the way a person would, and reads the
-**Timeline** report: every stretch of work with its start, end and task.
+The company moved from Time Doctor Classic to Time Doctor 2 on 2026-12-01.
+`pace-worker` reads Time Doctor 2's API (`api2.timedoctor.com`, documented at
+https://timedoctor.redoc.ly/) as you, read-only:
 
 ```
-POST /v2/content/reports/timeline_report/getTimeLineReportData.php
-     userIds, fromDate=toDate=<day>, timezone=<Time Doctor's id for your zone>, exportToType=web
-→ users → [{tasks → [{start_time, end_time, task_name, client_name, work_time, work_mode}]}]
+POST /api/1.0/authorization/login   {email, password, permissions: "read"}
+     → token (six months), your user id, your company
+GET  /api/1.0/activity/worklog      company, user, from, to (UTC), task-project-names=true
+     → [[{start, time (s), mode, taskName, projectName}, ...]]
 ```
 
-Why the Timeline and not the timesheet: Time Doctor's daily totals are cut at
-the company's midnight (GMT+05:30 here). Working from Germany, everything
-after 19:30 lands on the next day there. The Timeline converts each stretch
-to the zone asked for, so Pace asks in yours (**Settings, Your time zone**)
-and a day runs from your midnight. Over September and October the totals
-match the timesheet's; only late-evening work moves to the right day.
+Time Doctor 2 works in UTC, so Pace asks from your midnight to the next
+(**Settings, Your time zone**) and adds each stretch to the day it fell on
+there, splitting one that runs past midnight. Over 1–12 December 2026 the
+days match Time Doctor's own export to the minute. Modes `computer` and
+`manual` (time added by hand) count, and `mobile`; breaks and anything else
+are left out, and logged by the worker so a new mode can be added
+(`COUNTED` in `backend/pace/timedoctor.py`).
 
-One request per day: each read takes yesterday and today, the whole month
-once a day (for edited time), and, once, six months of history (about 200
-requests, under a minute). `work_mode` 5 is "Not Working" and is left out;
-computer time (0) and edited time (3) count. The session cookies are kept
-between runs, so the worker logs in again only when sent to the login page.
-These endpoints and the login form (`#email`, `#password`,
-`#signinFormButton`) were found by watching the web app in October 2026; if
-Time Doctor changes them, a failed read saves a screenshot in
-`PACE_DEBUG_DIR`, and the app says it can't read Time Doctor rather than
-showing stale numbers as fresh.
+A read takes yesterday and today, and the whole month once a day (for edited
+time): one request per calendar month. The token is kept encrypted in the
+database between reads, and Pace signs in again only when it's refused. A
+login that asks for a two-factor code can't be used; the app says so.
+
+**History:** Time Doctor 2 has nothing from before 2026-12-01, and Classic's
+hours were paid out, so nothing before that day is read (`SINCE`): the Classic
+days already stored stay as they were. Up to then Pace read Classic with a
+headless browser, because Classic's API had stopped answering; that's in git
+history.
+
+**Fallback:** in Settings, upload a CSV exported from Time Doctor 2 (Reports,
+Hours Tracked, totals, export CSV), or Classic's worklog CSV. The days in the
+file replace what's stored.
 
 **Meetings and work** come from the same entries: a task whose name matches
 the meeting rule (Settings; whole words such as meeting, standup, call,
@@ -109,13 +113,13 @@ query is filtered by the signed-in person (`backend/pace/db.py`).
   holds no usable passwords; a restore without the key just means everyone
   enters their password again. The API never returns a password.
 - **The worker** reads for everyone with a login, one after another, each on
-  their own schedule, time zone and saved session (`timedoctor-state-<user>.json`).
+  their own schedule, time zone and saved token (encrypted, in the database).
 - **The owner** (`PACE_OWNER`, or whoever the single-user data was migrated
   to) can keep using `TD_EMAIL`/`TD_PASSWORD` from the environment until
   they set a login in Settings.
 - **Adding someone** is a Kanidm matter: a person in group `pace.users`, and a
   credential reset link for them. They then sign in, add their Time Doctor
-  login and rate in Settings, and the first read takes in six months.
+  login and rate in Settings, and the first read takes in everything since 2026-12-01.
 
 ## Public demo
 
@@ -136,13 +140,12 @@ client secret or a Time Doctor password set.
 # Backend (:8778)
 cd backend
 uv venv .venv && uv pip install -e '.[dev]'
-.venv/bin/python -m playwright install chromium   # once, for the worker
 .venv/bin/pytest
 PACE_DB=dev.db PACE_DEV_USER=me .venv/bin/python -m pace web
 
-# One Time Doctor read for one person, with the browser visible:
-TD_BASE_URL=https://<company>.timedoctor.com TD_EMAIL=… PACE_OWNER=me \
-  TD_PASSWORD="$(security find-generic-password -s pace-timedoctor -w)" \
+# One Time Doctor read for one person:
+TD_EMAIL=… PACE_OWNER=me \
+  TD_PASSWORD="$(security find-generic-password -s pace-timedoctor2 -w)" \
   PACE_DB=dev.db .venv/bin/python -m pace fetch --user me --headed
 
 # Frontend (proxies /api and /auth to :8778)
@@ -155,14 +158,13 @@ cd frontend && npm install && npm run dev && npm test
 
 | Variable | Used by | |
 |---|---|---|
-| `PACE_DB` | both | SQLite path; `timedoctor-state.json` (cookies, 0600) goes beside it |
+| `PACE_DB` | both | SQLite path |
 | `PACE_PUBLIC_URL` | web | `https://pace.anishsheela.com` |
 | `PACE_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` | web | Kanidm login, as Foodlog |
-| `TD_BASE_URL` | worker | `https://<company>.timedoctor.com` |
+| `TD_COMPANY` | worker | Which company to read (id or name), only for a login in several |
 | `TD_EMAIL` / `TD_PASSWORD` | worker | The owner's Time Doctor login, until they set one in Settings. Secret: `/etc/pace.env` |
 | `PACE_OWNER` | both | Whose that env login (and any single-user data) is; found from the sessions if unset |
-| `PACE_SECRET_KEY` | both | Key for the stored Time Doctor passwords; a `secret.key` file beside the database if unset |
-| `PACE_DEBUG_DIR` | worker | screenshots of failed reads |
+| `PACE_SECRET_KEY` | both | Key for the stored Time Doctor passwords and tokens; a `secret.key` file beside the database if unset |
 | `PACE_FETCH_EVERY_MIN` / `PACE_FETCH_IDLE_EVERY_MIN` | worker | 20 / 120 |
 
 The rate, target, working days, leave, your time zone, nudge hours, the
